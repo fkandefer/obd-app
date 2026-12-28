@@ -1,16 +1,22 @@
 # Diagnostyka OBD2
 
-Odczyt i kasowanie błędów silnika, podgląd na żywo i zapis przejazdów. Linux i macOS, Python 3.9+.
+**https://fkandefer.github.io/obd-app/**
 
-    ./start.sh
+Odczyt i kasowanie błędów silnika, podgląd na żywo i zapis przejazdów, prosto w przeglądarce. Bez instalowania;
+po pierwszym wejściu działa też bez internetu.
 
-Otworzy się przeglądarka z adresem http://127.0.0.1:8327. Pierwsze uruchomienie pobiera `pyserial`, potem internet
-nie jest potrzebny. Na Debianie/Ubuntu może być potrzebne `sudo apt install python3-venv`.
-
-- **Wtyczka:** ELM327 lub zgodna, przez USB, Wi-Fi albo Bluetooth widoczny jako port szeregowy. Bluetooth LE nie działa.
+- **Przeglądarka:** Chrome lub Edge na komputerze (macOS, Linux, Windows). Symulator działa w każdej nowszej.
+- **Wtyczka:** ELM327 lub zgodna, na USB. Wi-Fi i Bluetooth LE nie są obsługiwane.
 - **Linux, brak dostępu do portu:** `sudo usermod -aG dialout $USER` (Arch: `uucp`), potem zaloguj się ponownie.
-- **Dane:** `dane/bledy` (kopie sprzed kasowania, zawierają VIN) i `dane/przejazdy` (CSV).
-- **Testy:** `python3 -m unittest discover -s tests -t .`
+- **Dane:** zostają w przeglądarce, nic nie jest nigdzie wysyłane. Pobrana kopia błędów zawiera VIN.
+- **Zakres:** standardowe OBD2. Bez ABS, poduszek, nadwozia i kodowania funkcji.
 
-Zakres: standardowe OBD2. ABS, poduszki, nadwozie i kodowanie funkcji nie są obsługiwane.
-Marka jest rozpoznawana po VIN (`obdapp/brands.py`).
+Sprawdzone na symulatorze; testy z prawdziwą wtyczką i autem jeszcze przed nami. Używasz na własną odpowiedzialność.
+
+## Praca nad kodem
+
+    python3 -m http.server 8327   # http://localhost:8327
+    npm test                      # Node 22+, bez zależności
+
+`js/elm.js` adapter i protokoły, `js/obd.js` znaczenie danych, `js/session.js` stan i zapis, `js/sim.js` symulator,
+`js/app.js` interfejs, `js/dtc.js` opisy kodów, `js/brands.js` marki.

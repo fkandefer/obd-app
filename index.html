@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Odczyt i kasowanie błędów auta, podgląd na żywo i zapis przejazdów przez wtyczkę OBD2, prosto w przeglądarce.">
+<title>Diagnostyka OBD2</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css">
+<script type="module" src="js/app.js"></script></head><body><main>
+<header><div><h1>Diagnostyka OBD2</h1><div id="car" class="dim small">Brak połączenia</div></div>
+<div class="row"><button id="engine" hidden></button><button id="off" hidden>Rozłącz</button></div></header>
+<div id="msg" class="card" role="alert" hidden></div>
+
+<section id="connect" class="card"><h2 class="big">Jak łączysz się z autem?</h2>
+<p class="dim">Włóż wtyczkę do gniazda OBD2 i włącz zapłon.</p>
+<div class="kinds">
+<label><input type="radio" name="kind" value="serial"><b>Wtyczka USB</b><span class="dim small">Adapter ELM327 podłączony kablem</span></label>
+<label><input type="radio" name="kind" value="sim" checked><b>Symulator</b><span class="dim small">Wypróbuj apkę bez auta</span></label>
+</div>
+<div class="row">
+<select id="simcar" aria-label="Auto w symulatorze"><option value="can">Benzyna, CAN</option><option value="kwp">Starszy diesel, KWP2000</option></select>
+<button id="go" class="main">Połącz</button></div>
+<p id="nousb" class="dim" hidden>Ta przeglądarka nie obsługuje wtyczek USB. Otwórz stronę w Chrome lub Edge na komputerze. Symulator działa wszędzie.</p>
+<p id="usbhint" class="dim small" hidden>Po kliknięciu „Połącz” przeglądarka pokaże listę urządzeń. Wybierz wtyczkę.</p></section>
+
+<div id="app" hidden>
+<nav role="tablist"><button role="tab" data-tab="codes">Błędy</button><button role="tab" data-tab="live">Na żywo</button><button role="tab" data-tab="trips">Przejazdy</button></nav>
+<section id="codes"><div class="card row"><button id="read" class="main">Odczytaj błędy</button><button id="clear" class="bad" disabled>Skasuj błędy</button><span id="note" class="dim small"></span></div><div id="result"></div></section>
+<section id="live"><div id="gauges" class="gauges"></div><div id="tiles" class="grid"></div>
+<details class="card gap"><summary>Wybierz parametry</summary>
+<p class="dim small">Im mniej parametrów, tym częściej się odświeżają.</p><div id="checks" class="checks"></div></details>
+<div class="card row"><label>Paliwo <select id="fuel"><option value="auto">wykryj</option><option value="benzyna">benzyna</option><option value="diesel">diesel</option><option value="inne">LPG / inne</option></select></label>
+<span id="fuelnote" class="dim small"></span></div></section>
+<section id="trips"><div class="card"><div class="row"><button id="rec" class="main"></button><span id="recinfo"></span></div>
+<p class="dim small">Zapisują się parametry wybrane w zakładce „Na żywo”. Plik CSV otworzysz w arkuszu.</p></div></section>
+</div>
+<section id="saved" class="card"><h2>Zapisane przejazdy</h2><div id="files"></div></section>
+<section id="hist" class="card"><h2>Kopie błędów sprzed kasowania</h2><div id="history"></div></section>
+
+<dialog id="ask"><h2>Skasować błędy?</h2><p>Kopia zapisze się w tej przeglądarce. Kasowanie nie naprawia usterki: jeśli nadal jest, błąd wróci.</p>
+<p>Zerują się też testy emisji, więc nie rób tego tuż przed przeglądem. Silnik musi być zgaszony, a zapłon włączony.</p>
+<div class="row"><button id="yes" class="bad">Skasuj</button><button id="no" class="main">Anuluj</button></div></dialog>
+<footer class="dim small">Dane z auta i zapisy zostają w tej przeglądarce. Wyczyszczenie jej danych je usuwa, więc ważne pliki pobierz. Apka czyta tylko standardowe OBD2 (silnik i napęd).</footer>
+</main></body></html>
