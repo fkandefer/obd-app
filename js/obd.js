@@ -1,6 +1,6 @@
 // Znaczenie danych OBD2: błędy, parametry, VIN, testy emisji.
 import { NoData, Negative, hex, isCan } from './elm.js';
-import { describe } from './dtc.js';
+import { explain } from './knowledge.js';
 
 const pct = d => d[0] * 100 / 255, trim = d => d[0] * 100 / 128 - 100, temp = d => d[0] - 40, word = d => d[0] * 256 + d[1];
 // pid: [nazwa, jednostka, liczba bajtów, przelicznik]
@@ -57,12 +57,12 @@ export function decodeDtcs(m, can) {
 }
 
 // null NIE znaczy "brak błędów", tylko "brak odpowiedzi"
-export async function readCodes(elm, mode) {
+export async function readCodes(elm, mode, family) {
   const ans = await ask(elm, mode);
   if (!ans) return null;
   const found = new Map();
   for (const [ecu, msgs] of Object.entries(ans)) for (const m of msgs) for (const code of decodeDtcs(m, isCan(elm.proto)))
-    found.set(ecu + code, { code, ecu: ecuName(ecu), text: describe(code) });
+    found.set(ecu + code, { code, ecu: ecuName(ecu), ...explain(code, family) });
   return [...found.values()];
 }
 
@@ -137,4 +137,18 @@ export function fuelRate(vals, fuel) {
   if (vals[0x5E] != null) return { lph: vals[0x5E], estimated: false };
   if (fuel === 'benzyna' && vals[0x10] != null) return { lph: vals[0x10] * 3600 / (14.7 * 745), estimated: true };
   return { lph: null, estimated: false };
+}
+
+// Liczniki wypadania zapłonów na cylinder (tryb 06, tylko CAN): [{ cylinder, count }]
+export async function readMisfires(elm) {
+  if (!isCan(elm.proto)) return null;
+  const out = [];
+  for (let c = 1; c <= 8; c++) {
+    const ans = await ask(elm, '06' + hex(0xA1 + c));
+    if (!ans) { if (c === 1) return null; break; }
+    // rekordy po 9 bajtów: monitor, test, skala, wartość, minimum, maksimum; test 0C = bieżący cykl jazdy
+    const m = main(ans).flatMap(x => x.slice(1));
+    for (let i = 0; i + 8 < m.length; i += 9) if (m[i] === 0xA1 + c && m[i + 1] === 0x0C && m[i + 2] === 0x24) out.push({ cylinder: c, count: m[i + 3] << 8 | m[i + 4] });
+  }
+  return out.length ? out : null;
 }

@@ -16,6 +16,51 @@ export class SimLink {
     this.stored = kind === 'can' ? [0x0171, 0x0301] : [0x0401, 0x0670, 0x0299, 0x1234];
     this.pending = kind === 'can' ? [0x0420] : [];
     this.cleared = false;
+    this.sh = '7DF';
+    this.raw = false;
+    // sterowniki poza zwykłym OBD: adres -> odpowiedź, sposób rozmowy, błędy [bajt, bajt, rodzaj, status]
+    this.units = kind !== 'can' ? {} : {
+      '7E0': { resp: '7E8', dtcs: [[0x01, 0x71, 0, 0x09], [0x03, 0x01, 0, 0x08]], id: '1K0907115' },
+      713: { resp: '77D', dtcs: [[0x40, 0x35, 0x13, 0x09], [0xC1, 0x55, 0, 0x08], [0x40, 0x40, 0, 0x50]], id: '1K0907379' },
+      715: { resp: '77F', dtcs: [], id: '1K0909605' },
+      714: { resp: '77E', refuse: true, id: '1K0920873' },
+    };
+  }
+
+  // Zapytanie do wybranego sterownika
+  ask(u, r) {
+    const no = c => [0x7F, r[0], c];
+    if (r[0] === 0x3E) return [0x7E, 0];
+    if (r[0] === 0x22 && r[1] === 0xF1 && r[2] === 0x87 && u.id) return [0x62, 0xF1, 0x87, ...[...u.id].map(c => c.charCodeAt(0))];
+    if (r[0] === 0x22) return no(0x31);
+    if (r[0] === 0x19 && !u.kwp && !u.gm && !u.refuse) return [0x59, 2, 0xFF, ...u.dtcs.flat()];
+    if (r[0] === 0x18 && u.kwp) return [0x58, u.dtcs.length, ...u.dtcs.flatMap(d => [d[0], d[1], 0x60])];
+    if (r[0] === 0x14 && !u.refuse) {
+      if (this.engine) return no(0x22);
+      u.dtcs = [];
+      return [0x54, ...r.slice(1)];
+    }
+    return no(0x11);
+  }
+
+  unitAnswer(r) {
+    const line = (id, b) => id + toHex(pad(b, 8, 0));
+    if (!this.raw) {
+      const u = this.units[this.sh];
+      if (!u || u.ext) return 'NO DATA';
+      const m = this.ask(u, r), wait = u.slow ? [line(u.resp, [3, 0x7F, r[0], 0x78])] : [];
+      return [...wait, ...this.frames(m, u.resp)].join('\r');
+    }
+    const gm = this.units[this.sh];
+    if (gm?.gm && r[1] === 0xA9) return [...gm.dtcs, [0, 0, 0, 0]].map(d => line('5' + gm.resp.slice(1), [0x81, ...d])).join('\r');
+    const u = Object.values(this.units).find(x => x.ext === r[0]);
+    if (!u || this.sh !== '6F1') return 'NO DATA';
+    if (r[1] === 0x30) return u.rest.splice(0).join('\r') || 'NO DATA';
+    const m = this.ask(u, r.slice(2, 2 + r[1]));
+    if (m.length < 7) return line(u.resp, [0xF1, m.length, ...m]);
+    u.rest = [];
+    for (let p = 5, i = 1; p < m.length; p += 6, i++) u.rest.push(line(u.resp, [0xF1, 0x20 | i & 15, ...m.slice(p, p + 6)]));
+    return line(u.resp, [0xF1, 0x10, m.length, ...m.slice(0, 5)]);
   }
 
   async write(text) {
@@ -37,23 +82,28 @@ export class SimLink {
   async close() {}
 
   answer(c) {
+    if (c.startsWith('ST')) return this.stn ? c === 'STI' ? this.stn : 'OK' : '?';
     if (c.startsWith('AT')) {
+      if (c.startsWith('ATSH')) this.sh = c.slice(4);
+      if (c.startsWith('ATCAF')) this.raw = c.endsWith('0');
       return { ATZ: 'ELM327 v1.5', ATI: 'ELM327 v1.5', ATRV: this.engine ? '14.1V' : '12.4V',
         ATDPN: this.kind === 'can' ? 'A6' : 'A5' }[c] ?? 'OK';
     }
     if (!/^([0-9A-F]{2})+$/.test(c)) return '?';
-    const msgs = this.obd(c.match(/../g).map(x => parseInt(x, 16)));
+    const r = c.match(/../g).map(x => parseInt(x, 16));
+    if (this.sh !== '7DF') return this.unitAnswer(r);
+    const msgs = this.obd(r);
     return msgs.length ? msgs.flatMap(m => this.frames(m)).join('\r') : 'NO DATA';
   }
 
-  frames(m) {
+  frames(m, id = '7E8') {
     if (this.kind === 'kwp') {
       const b = [0x80 | m.length, 0xF1, 0x11, ...m];
       return [toHex([...b, b.reduce((a, x) => a + x, 0) & 255])];
     }
-    if (m.length < 8) return ['7E8' + toHex(pad([m.length, ...m], 8, 0xAA))];
-    const out = ['7E8' + toHex([0x10 | m.length >> 8, m.length & 255, ...m.slice(0, 6)])];
-    for (let p = 6, i = 1; p < m.length; p += 7, i++) out.push('7E8' + toHex(pad([0x20 | i & 15, ...m.slice(p, p + 7)], 8, 0xAA)));
+    if (m.length < 8) return [id + toHex(pad([m.length, ...m], 8, 0xAA))];
+    const out = [id + toHex([0x10 | m.length >> 8, m.length & 255, ...m.slice(0, 6)])];
+    for (let p = 6, i = 1; p < m.length; p += 7, i++) out.push(id + toHex(pad([0x20 | i & 15, ...m.slice(p, p + 7)], 8, 0xAA)));
     return out;
   }
 

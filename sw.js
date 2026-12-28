@@ -1,11 +1,12 @@
 // Po pierwszym wejściu apka działa bez internetu. Najpierw sieć, w razie braku kopia.
-const CACHE = 'obd-app-v1';
-const FILES = ['./', 'style.css', 'icon.svg', ...['app', 'brands', 'dtc', 'elm', 'obd', 'session', 'sim', 'store'].map(f => `js/${f}.js`)];
+const CACHE = 'obd-app-v2';
+const FILES = ['./', 'style.css', 'icon.svg', ...['app', 'brands', 'dtc', 'elm', 'obd', 'session', 'sim', 'store', 'ble', 'knowledge', 'units'].map(f => `js/${f}.js`),
+  ...['dtc', 'brand-dtc', 'units'].map(f => `data/${f}.json`)];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
 });
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', e => e.waitUntil(Promise.all([self.clients.claim(), caches.delete('obd-app-v1')])));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
   e.respondWith((async () => {

@@ -9,9 +9,31 @@ export const hex = v => v.toString(16).toUpperCase().padStart(2, '0');
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 const bytes = s => s.match(/../g).map(x => parseInt(x, 16));
 
-// Port USB (Web Serial). read(ms) zwraca tekst albo '' po upływie czasu.
-export class SerialLink {
-  constructor(port) { this.port = port; this.buf = ''; this.wake = null; this.err = null; this.closing = false; }
+// Bufor wspólny dla USB i Bluetooth. read(ms) zwraca tekst albo '' po upływie czasu.
+export class BufferedLink {
+  buf = ''; wake = null; err = null;
+
+  push(bytes) { this.buf += String.fromCharCode(...bytes); this.wake?.(); }
+  fail(err) { this.err = err; this.wake?.(); }
+
+  async read(ms) {
+    if (!this.buf && !this.err) {
+      await new Promise(done => {
+        const t = setTimeout(done, ms);
+        this.wake = () => { clearTimeout(t); done(); };
+      });
+      this.wake = null;
+    }
+    if (!this.buf && this.err) throw this.err;
+    const out = this.buf;
+    this.buf = '';
+    return out;
+  }
+}
+
+// Port szeregowy (Web Serial): kabel USB albo sparowany zwykły Bluetooth.
+export class SerialLink extends BufferedLink {
+  constructor(port) { super(); this.port = port; this.closing = false; }
 
   async open(baudRate) {
     try {
@@ -32,8 +54,7 @@ export class SerialLink {
         for (;;) {
           const { value, done } = await this.reader.read();
           if (done) break;
-          this.buf += String.fromCharCode(...value);
-          this.wake?.();
+          this.push(value);
         }
       } catch (e) {
         this.last = e;
@@ -41,27 +62,12 @@ export class SerialLink {
         this.reader.releaseLock();
       }
     }
-    if (!this.closing) this.err = this.last || new Error('odłączono');
-    this.wake?.();
+    if (!this.closing) this.fail(this.last || new Error('odłączono'));
   }
 
   async write(text) {
     if (this.err) throw this.err;
     await this.writer.write(new TextEncoder().encode(text));
-  }
-
-  async read(ms) {
-    if (!this.buf && !this.err) {
-      await new Promise(done => {
-        const t = setTimeout(done, ms);
-        this.wake = () => { clearTimeout(t); done(); };
-      });
-      this.wake = null;
-    }
-    if (!this.buf && this.err) throw this.err;
-    const out = this.buf;
-    this.buf = '';
-    return out;
   }
 
   async close() {
@@ -164,10 +170,28 @@ export class Elm {
     await this.command('ATZ');
     for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATCAF1', 'ATSP0']) await this.command(c);
     this.name = (await this.command('ATI')).join(' ');
-    await this.raw('0100', 20000);
+    const sti = (await this.command('STI')).join('').match(/STN\d+/);
+    this.stn = sti ? sti[0] : null;
+    await this.findCar();
     const got = (await this.command('ATDPN')).join('');
     this.proto = got.slice(-1);
     if (!PROTOCOLS[this.proto]) throw new ObdError('Nieobsługiwany protokół auta (' + got + ').');
+  }
+
+  // Część klonów i starszych aut nie radzi sobie z automatycznym wyborem protokołu.
+  async findCar() {
+    let first;
+    for (const p of ['0', '6', '8', '7', '9', '5', '4', '3', '1', '2']) {
+      if (p !== '0') await this.command('ATSP' + p);
+      try {
+        await this.raw('0100', 20000);
+        return;
+      } catch (e) {
+        if (e instanceof LinkLost) throw e;
+        first ??= e;
+      }
+    }
+    throw first;
   }
 
   async raw(cmd, timeout = 8000) {

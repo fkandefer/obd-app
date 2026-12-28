@@ -3,8 +3,13 @@ import assert from 'node:assert/strict';
 import { CODES, describe } from '../js/dtc.js';
 import { Elm, SerialLink, openSerial, parseMessages, sleep } from '../js/elm.js';
 import { codeText, decodeDtcs, readCodes } from '../js/obd.js';
+import { readFile } from 'node:fs/promises';
+import { explain, familyOf, helpFor, loadKnowledge, unitList } from '../js/knowledge.js';
 import { Session } from '../js/session.js';
+import { Units, checkRequest } from '../js/units.js';
 import { SimLink } from '../js/sim.js';
+
+await loadKnowledge(async n => JSON.parse(await readFile(new URL(`../data/${n}.json`, import.meta.url))));
 
 function memory() {
   const d = { codes: [], trips: [], rows: [] };
@@ -117,4 +122,95 @@ test('port USB: rozłączenie zwalnia port', async () => {
   assert(elm.link instanceof SerialLink);
   await elm.close();
   assert.equal(port.readable, null);
+});
+
+const quiet = async sim => { const elm = new Elm(sim); await elm.start(); return new Units(elm); };
+const pick = async (units, family, u) => { await units.select(u); assert(await units.present()); return units.readCodes(family); };
+
+test('baza: waga, porady, kody marek, rodziny', () => {
+  assert.equal(explain('P0301').sev, 3);
+  assert(helpFor('P0301').causes.length > 1);
+  assert.match(explain('B1000', 'VAG').text, /poduszki/);
+  assert.match(explain('B1000').text, /producenta/);
+  assert.equal(explain('P1999').sev, null);
+  assert.deepEqual(['Skoda', 'Mercedes-Benz', 'Land Rover', 'Alfa Romeo', 'Citroën', 'Volkswagen', 'Seat / Cupra'].map(familyOf), ['VAG', 'MERCEDES', 'JLR', 'FIAT', 'PSA', 'VAG', 'VAG']);
+});
+test('skan nigdy nie nadaje na adres zbiorczy ani na adresy odpowiedzi', () => {
+  for (const f of [null, 'VAG', 'OPEL', 'BMW', 'TOYOTA']) for (const wide of [false, true]) for (const u of unitList(f, wide, true)) {
+    assert(!/^(7DF|7E[89A-F])$/.test(u.req) && !u.req.startsWith('18DB'), u.req);
+    assert.equal(u.mode === '29', wide);
+  }
+});
+test('całe auto: skan, filtr nieistniejących błędów, odmowa, kasowanie jednego sterownika', async () => {
+  const mem = memory(), s = new Session(mem);
+  await s.connect({ car: 'can' });
+  const { units } = await s.scanCar();
+  assert.deepEqual(units.map(u => u.req), ['7E0', '713', '715', '714']);
+  const [engine, abs, bag, dash] = units;
+  assert.deepEqual(engine.codes.map(c => c.code), ['P0171', 'P0301']);
+  assert.deepEqual(abs.codes.map(c => [c.code, c.state, c.detail]), [['C0035', 'aktywny', abs.codes[0].detail], ['U0155', 'zapisany', undefined]]);
+  assert(abs.codes[0].detail);
+  assert.deepEqual(bag.codes, []);
+  assert.equal(dash.codes, null);
+  assert.match(dash.note, /odmówił/);
+  await assert.rejects(s.clearUnit(abs), /Silnik pracuje/);
+  s.sim.engine = false;
+  await s.clearUnit(abs);
+  assert.deepEqual(abs.codes, []);
+  assert.equal(mem.d.codes[0].codes.stored.length, 2);
+  assert.equal(engine.codes.length, 2);
+  assert.deepEqual((await s.codes()).stored.map(c => c.code), ['P0171', 'P0301']);   // zwykłe OBD działa dalej
+  assert.match(s.report(), /P0171[^]*Zegary/);
+  await s.disconnect();
+});
+test('pełny skan da się przerwać', async () => {
+  const s = new Session(memory());
+  await s.connect({ car: 'can' });
+  const run = s.scanCar({ full: true });
+  await sleep(400);
+  s.scan.cancel = true;
+  assert.equal((await run).partial, true);
+  await s.disconnect();
+});
+test('KWP2000 na CAN i odpowiedź "czekaj"', async () => {
+  const sim = new SimLink();
+  sim.units = { '7B0': { resp: '7B8', kwp: true, slow: true, dtcs: [[0x52, 0x33], [0x52, 0x34], [0x52, 0x35]] } };
+  const u = await quiet(sim), got = await pick(u, 'TOYOTA', { req: '7B0', resp: '7B8', mode: '11' });
+  assert.equal(got.via, 'kwp');
+  assert.deepEqual(got.codes.map(c => c.code), ['C1233', 'C1234', 'C1235']);
+});
+test('BMW: ramki z adresem w środku', async () => {
+  const sim = new SimLink();
+  sim.units = { a: { resp: '629', ext: 0x29, dtcs: [[0x5D, 0x90, 0x12, 0x08], [0x5D, 0x91, 0x13, 0x09], [0xD3, 0x59, 0x04, 0x08]] } };
+  const u = await quiet(sim), got = await pick(u, 'BMW', { req: '6F1', resp: '629', mode: 'ext' });
+  assert.deepEqual(got.codes.map(c => c.code), ['5D9012', '5D9113', 'D35904']);
+  await u.restore(false);
+  assert.equal(sim.sh + sim.raw, '7DFfalse');
+});
+test('starszy Opel i Saab: lista w osobnych ramkach', async () => {
+  const sim = new SimLink();
+  sim.units = { 243: { resp: '643', gm: true, dtcs: [[0x40, 0x35, 0x13, 0x10], [0xE1, 0x03, 0x5A, 0x10]] } };
+  const u = await quiet(sim), got = await pick(u, 'OPEL', { req: '243', resp: '643', mode: '11' });
+  assert.equal(got.via, 'gm');
+  assert.deepEqual(got.codes.map(c => c.code), ['C0035', 'U2103']);
+});
+test('druga sieć tylko z OBDLink, a po skanie powrót', async () => {
+  const sim = new SimLink(), s = new Session(memory()), sent = [];
+  await s.connect({ car: 'can' });
+  assert.deepEqual(s.info.buses.map(b => b.id), ['hs']);
+  s.sim.stn = 'STN2255 v5';
+  const real = s.sim.answer.bind(s.sim);
+  s.sim.answer = c => { if (c.startsWith('STP')) sent.push(c); return real(c); };
+  await s.scanCar({ bus: 'sw' });
+  assert.deepEqual(sent, ['STP63', 'STP33']);
+  await s.disconnect();
+});
+test('konsola tylko czyta', async () => {
+  for (const bad of ['04', '14 FF FF FF', '2E F1 90 00', '27 01', '31 01 00 00', '11 01', '10 02', '3B 00', '22 EE 13', 'xyz', '']) assert.throws(() => checkRequest(bad), undefined, bad);
+  const s = new Session(memory());
+  await s.connect({ car: 'can' });
+  assert.match((await s.ask('713', '22 F1 87'))[1], /1K0907379/);
+  await assert.rejects(async () => s.ask('7DF', '22 F1 87'));
+  assert((await s.testAdapter()).checks.every((c, i) => c.ok === (i < 4)));
+  await s.disconnect();
 });
