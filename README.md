@@ -1,22 +1,28 @@
-# Diagnostyka OBD2
+# OBD2 Diagnostics
+
+**English** | [Polski](README.pl.md)
 
 **https://fkandefer.github.io/obd-app/**
 
-Odczyt i kasowanie błędów silnika, podgląd na żywo i zapis przejazdów, prosto w przeglądarce. Bez instalowania;
-po pierwszym wejściu działa też bez internetu.
+Read and clear engine fault codes, watch live data and record trips, right in the browser. Nothing to install;
+after the first visit it also works offline. The app itself is in Polish.
 
-- **Przeglądarka:** Chrome lub Edge na komputerze (macOS, Linux, Windows). Symulator działa w każdej nowszej.
-- **Wtyczka:** ELM327 lub zgodna, na USB. Wi-Fi i Bluetooth LE nie są obsługiwane.
-- **Linux, brak dostępu do portu:** `sudo usermod -aG dialout $USER` (Arch: `uucp`), potem zaloguj się ponownie.
-- **Dane:** zostają w przeglądarce, nic nie jest nigdzie wysyłane. Pobrana kopia błędów zawiera VIN.
-- **Zakres:** standardowe OBD2. Bez ABS, poduszek, nadwozia i kodowania funkcji.
+- **Browser:** Chrome or Edge on a computer (macOS, Linux, Windows). The simulator runs in any recent browser.
+- **Adapter:** ELM327 or compatible, over USB. Wi-Fi and Bluetooth LE are not supported.
+- **Linux, no access to the port:** `sudo usermod -aG dialout $USER` (Arch: `uucp`), then log in again.
+- **Data:** stays in your browser, nothing is sent anywhere. A downloaded fault code backup contains the VIN.
+- **Scope:** standard OBD2. No ABS, airbags, body modules or feature coding.
 
-Sprawdzone na symulatorze; testy z prawdziwą wtyczką i autem jeszcze przed nami. Używasz na własną odpowiedzialność.
+Tested on the simulator; not yet tried with a real adapter and car. Use at your own risk.
 
-## Praca nad kodem
+## Development
 
     python3 -m http.server 8327   # http://localhost:8327
-    npm test                      # Node 22+, bez zależności
+    npm test                      # Node 22+, no dependencies
 
-`js/elm.js` adapter i protokoły, `js/obd.js` znaczenie danych, `js/session.js` stan i zapis, `js/sim.js` symulator,
-`js/app.js` interfejs, `js/dtc.js` opisy kodów, `js/brands.js` marki.
+`js/elm.js` adapter and protocols, `js/obd.js` data decoding, `js/session.js` state and storage, `js/sim.js` simulator,
+`js/app.js` interface, `js/dtc.js` code descriptions, `js/brands.js` car brands.
+
+## Authors
+
+Filip Kandefer and Claude (Anthropic). The code was written together with Claude Code.
